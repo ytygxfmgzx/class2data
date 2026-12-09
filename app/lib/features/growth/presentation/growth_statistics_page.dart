@@ -76,12 +76,20 @@ class _GrowthStatisticsPageState extends ConsumerState<GrowthStatisticsPage>
 
     final needsTabs = children.length > 1;
     final filter = ref.watch(statisticsFilterProvider);
+    final sortOrder = ref.watch(statisticsSortOrderProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF2F2F7),
       appBar: AppBar(
         title: const Text('成长统计'),
         backgroundColor: const Color(0xFFF2F2F7),
+        actions: [
+          _StatisticsSortMenuButton(
+            sortOrder: sortOrder,
+            onSelected: (order) =>
+                ref.read(statisticsSortOrderProvider.notifier).state = order,
+          ),
+        ],
         bottom: needsTabs
             ? TabBar(
                 controller: _tabController,
@@ -123,6 +131,77 @@ class _GrowthStatisticsPageState extends ConsumerState<GrowthStatisticsPage>
   }
 }
 
+// === 排序菜单按钮 ===
+
+class _StatisticsSortMenuButton extends StatelessWidget {
+  final StatisticsSortOrder sortOrder;
+  final ValueChanged<StatisticsSortOrder> onSelected;
+
+  const _StatisticsSortMenuButton({
+    required this.sortOrder,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return PopupMenuButton<StatisticsSortOrder>(
+      tooltip: '排序方式',
+      initialValue: sortOrder,
+      onSelected: onSelected,
+      itemBuilder: (context) => StatisticsSortOrder.values.map((order) {
+        final selected = order == sortOrder;
+        return PopupMenuItem<StatisticsSortOrder>(
+          value: order,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                child: selected
+                    ? Icon(
+                        Icons.check,
+                        size: 16,
+                        color: theme.colorScheme.primary,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                order.menuLabel,
+                style: TextStyle(
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurface,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sort, size: 18, color: theme.colorScheme.onSurface),
+            const SizedBox(width: 4),
+            Text(
+              sortOrder.shortLabel,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // === 孩子统计视图 ===
 
 class _ChildStatsView extends ConsumerWidget {
@@ -135,6 +214,7 @@ class _ChildStatsView extends ConsumerWidget {
     final coursesAsync = ref.watch(coursesByChildProvider(childId));
     final statsAsync = ref.watch(childCourseStatisticsProvider(childId));
     final overviewAsync = ref.watch(childOverviewStatsProvider(childId));
+    final sortOrder = ref.watch(statisticsSortOrderProvider);
 
     final courses = switch (coursesAsync) {
       AsyncData(:final value) => switch (value) {
@@ -154,6 +234,15 @@ class _ChildStatsView extends ConsumerWidget {
           );
         }
 
+        final originalIndexById = <int, int>{
+          for (int i = 0; i < courses.length; i++) courses[i].id: i,
+        };
+        final sortedCourses = sortCoursesByStatistics(
+          courses: courses,
+          statsMap: statsMap,
+          sortOrder: sortOrder,
+        );
+
         final overview = overviewAsync.whenOrNull(data: (s) => s);
         final totalDuration = overview?.totalDurationMinutes ?? 0;
         final totalSpent = overview?.totalSpentCents ?? 0;
@@ -163,13 +252,14 @@ class _ChildStatsView extends ConsumerWidget {
           children: [
             _OverviewSection(overview: overview),
             const SizedBox(height: 12),
-            for (int i = 0; i < courses.length; i++)
+            for (int i = 0; i < sortedCourses.length; i++)
               Padding(
+                key: ValueKey(sortedCourses[i].id),
                 padding: const EdgeInsets.only(bottom: 12),
                 child: _CourseStatsCard(
-                  course: courses[i],
-                  colorIndex: i,
-                  stats: statsMap[courses[i].id],
+                  course: sortedCourses[i],
+                  colorIndex: originalIndexById[sortedCourses[i].id] ?? i,
+                  stats: statsMap[sortedCourses[i].id],
                   totalDuration: totalDuration,
                   totalSpent: totalSpent,
                 ),

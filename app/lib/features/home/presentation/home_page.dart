@@ -5,6 +5,8 @@ import 'package:class2data/data/database/app_database.dart';
 import 'package:class2data/domain/services/schedule_occurrence_service.dart';
 import 'package:class2data/features/class_records/presentation/class_record_bottom_sheet.dart';
 import 'package:class2data/features/children/providers/child_providers.dart';
+import 'package:class2data/features/cloud_backup/providers/cloud_backup_providers.dart';
+import 'package:class2data/features/cloud_backup/providers/webdav_config_providers.dart';
 import 'package:class2data/features/courses/providers/course_providers.dart';
 import 'package:class2data/features/home/providers/home_providers.dart';
 import 'package:class2data/shared/widgets/child_avatar.dart';
@@ -12,8 +14,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-
-enum _CalendarView { week, month }
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
@@ -23,67 +23,21 @@ class HomePage extends ConsumerStatefulWidget {
 }
 
 class _HomePageState extends ConsumerState<HomePage> {
-  late DateTime _selectedDate;
-  late DateTime _weekStart;
-  late PageController _pageController;
   String _courseFilter = 'all';
   bool _showMonthPicker = false;
   int _pickerYear = DateTime.now().year;
   double _monthDragDistance = 0;
   int _monthTransitionDirection = 0;
 
-  _CalendarView _calendarView = _CalendarView.month;
-  DateTime _monthViewMonth = DateTime(
-    DateTime.now().year,
-    DateTime.now().month,
-    1,
-  );
-  DateTime _monthSelectedDay = DateTime(
-    DateTime.now().year,
-    DateTime.now().month,
-    DateTime.now().day,
-  );
-
-  static const _initialPage = 12000;
-  static final _epoch = DateTime(2024, 1, 1);
+  late DateTime _monthViewMonth;
+  late DateTime _monthSelectedDay;
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _selectedDate = DateTime(now.year, now.month, now.day);
-    _weekStart = _startOfWeek(_selectedDate);
-    _pageController = PageController(initialPage: _dateToPage(_selectedDate));
     _monthViewMonth = DateTime(now.year, now.month, 1);
     _monthSelectedDay = DateTime(now.year, now.month, now.day);
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  int _dateToPage(DateTime date) {
-    return _initialPage +
-        DateTime(date.year, date.month, date.day).difference(_epoch).inDays;
-  }
-
-  DateTime _pageToDate(int page) {
-    final raw = _epoch.add(Duration(days: page - _initialPage));
-    return DateTime(raw.year, raw.month, raw.day);
-  }
-
-  DateTime _startOfWeek(DateTime date) {
-    return date.subtract(Duration(days: date.weekday - 1));
-  }
-
-  WeekRange _currentWeekRange() {
-    final end = _weekStart.add(const Duration(days: 6));
-    return WeekRange(
-      startDate: _formatDate(_weekStart),
-      endDate: _formatDate(end),
-    );
   }
 
   String _formatDate(DateTime d) {
@@ -92,35 +46,13 @@ class _HomePageState extends ConsumerState<HomePage> {
         '${d.day.toString().padLeft(2, '0')}';
   }
 
-  void _shiftWeek(int direction) {
-    setState(() {
-      _weekStart = _weekStart.add(Duration(days: direction * 7));
-      final dayOffset = _selectedDate.weekday - 1;
-      _selectedDate = _weekStart.add(Duration(days: dayOffset));
-    });
-    _syncPageController();
-  }
-
-  void _selectDate(DateTime date) {
-    if (date == _selectedDate) return;
-    setState(() {
-      _selectedDate = date;
-      _weekStart = _startOfWeek(date);
-    });
-    _syncPageController();
-  }
-
   void _goToToday() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    if (_calendarView == _CalendarView.week) {
-      _selectDate(today);
-    } else {
-      setState(() {
-        _monthViewMonth = DateTime(today.year, today.month, 1);
-        _monthSelectedDay = today;
-      });
-    }
+    setState(() {
+      _monthViewMonth = DateTime(today.year, today.month, 1);
+      _monthSelectedDay = today;
+    });
   }
 
   String _formatToday() {
@@ -132,29 +64,11 @@ class _HomePageState extends ConsumerState<HomePage> {
   void _selectMonth(int year, int month) {
     setState(() {
       _showMonthPicker = false;
-      if (_calendarView == _CalendarView.week) {
-        _selectedDate = DateTime(year, month, 1);
-        _weekStart = _startOfWeek(_selectedDate);
-        _syncPageController();
-      } else {
-        _monthViewMonth = DateTime(year, month, 1);
-        final maxDay = DateTime(year, month + 1, 0).day;
-        final day = _monthSelectedDay.day.clamp(1, maxDay);
-        _monthSelectedDay = DateTime(year, month, day);
-      }
+      _monthViewMonth = DateTime(year, month, 1);
+      final maxDay = DateTime(year, month + 1, 0).day;
+      final day = _monthSelectedDay.day.clamp(1, maxDay);
+      _monthSelectedDay = DateTime(year, month, day);
     });
-  }
-
-  void _syncPageController() {
-    final targetPage = _dateToPage(_selectedDate);
-    if (_pageController.hasClients &&
-        _pageController.page?.round() != targetPage) {
-      _pageController.animateToPage(
-        targetPage,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    }
   }
 
   WeekRange _monthGridWeekRange(DateTime month) {
@@ -215,36 +129,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
   }
 
-  void _toggleView(_CalendarView view) {
-    PageController? oldWeekCtrl;
-    setState(() {
-      if (view == _CalendarView.month && _calendarView == _CalendarView.week) {
-        _monthViewMonth = DateTime(_selectedDate.year, _selectedDate.month, 1);
-        _monthSelectedDay = _selectedDate;
-      } else if (view == _CalendarView.week &&
-          _calendarView == _CalendarView.month) {
-        _selectedDate = _monthSelectedDay;
-        _weekStart = _startOfWeek(_selectedDate);
-        oldWeekCtrl = _pageController;
-        _pageController = PageController(
-          initialPage: _dateToPage(_selectedDate),
-        );
-      }
-      _calendarView = view;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      oldWeekCtrl?.dispose();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    // 周视图使用月网格范围，避免切换视图时数据重新加载
-    final weekDataRange = _calendarView == _CalendarView.week
-        ? _monthGridWeekRange(
-            DateTime(_selectedDate.year, _selectedDate.month, 1),
-          )
-        : _currentWeekRange();
     final childrenAsync = ref.watch(activeChildrenProvider);
     final coursesAsync = ref.watch(allActiveCoursesProvider);
 
@@ -253,34 +139,11 @@ class _HomePageState extends ConsumerState<HomePage> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
-    // 周视图数据
-    final selectedDateStr = _formatDate(_selectedDate);
-    final weekItemsAsync = ref.watch(weekHomeItemsProvider(weekDataRange));
-    final allWeekItems =
-        weekItemsAsync.whenOrNull(data: (list) => list) ?? <HomeDayItem>[];
-    final filteredWeekItems = _filterItems(allWeekItems);
-    final dayItems = filteredWeekItems
-        .where((o) => o.date == selectedDateStr)
-        .toList();
-    final weekDotStatesByDate = <String, List<CalendarDotColor>>{};
-    for (final item in allWeekItems) {
-      weekDotStatesByDate
-          .putIfAbsent(item.date, () => [])
-          .add(item.calendarDotState(now));
-    }
-
-    // 月视图选中日期
     final monthSelectedDateStr = _formatDate(_monthSelectedDay);
-
-    // 月视图数据：在 build 顶层 watch，确保 Riverpod 订阅正确
-    final monthGridRange = _calendarView == _CalendarView.month
-        ? _monthGridWeekRange(_monthViewMonth)
-        : null;
-    final monthItemsAsync = monthGridRange != null
-        ? ref.watch(weekHomeItemsProvider(monthGridRange))
-        : null;
+    final monthGridRange = _monthGridWeekRange(_monthViewMonth);
+    final monthItemsAsync = ref.watch(weekHomeItemsProvider(monthGridRange));
     final allMonthItems =
-        monthItemsAsync?.whenOrNull(data: (list) => list) ?? <HomeDayItem>[];
+        monthItemsAsync.whenOrNull(data: (list) => list) ?? <HomeDayItem>[];
     final filteredMonthItems = _filterItems(allMonthItems);
     final monthDotStatesByDate = <String, List<CalendarDotColor>>{};
     for (final item in filteredMonthItems) {
@@ -310,207 +173,114 @@ class _HomePageState extends ConsumerState<HomePage> {
             tooltip: '成长统计',
             onPressed: () => context.push('/statistics'),
           ),
-          IconButton(
-            icon: Icon(
-              _calendarView == _CalendarView.week
-                  ? Icons.calendar_view_month
-                  : Icons.view_week,
-            ),
-            tooltip: _calendarView == _CalendarView.week ? '月视图' : '周视图',
-            onPressed: () => _toggleView(
-              _calendarView == _CalendarView.week
-                  ? _CalendarView.month
-                  : _CalendarView.week,
-            ),
-          ),
+          const _CloudSyncActionButton(),
         ],
       ),
       floatingActionButton: _HomeFabGroup(
         courses: courses,
         children: children,
-        selectedDateStr: _calendarView == _CalendarView.week
-            ? selectedDateStr
-            : monthSelectedDateStr,
+        selectedDateStr: monthSelectedDateStr,
         onRefresh: handleRefresh,
         courseFilter: _courseFilter,
         onFilterChanged: (f) => setState(() => _courseFilter = f),
       ),
       body: Stack(
         children: [
-          if (_calendarView == _CalendarView.week)
-            // ─── 周视图 ───
-            Column(
-              children: [
-                _MonthWeekNav(
-                  selectedDate: _selectedDate,
-                  onPreviousWeek: () => _shiftWeek(-1),
-                  onNextWeek: () => _shiftWeek(1),
-                  onToggleMonthPicker: () {
-                    setState(() {
-                      _showMonthPicker = !_showMonthPicker;
-                      _pickerYear = _selectedDate.year;
-                    });
-                  },
-                ),
-                _DayInfoBar(
-                  selectedDate: _selectedDate,
-                  courseCount: dayItems.length,
-                ),
-                _WeekStrip(
-                  weekStart: _weekStart,
-                  selectedDate: _selectedDate,
-                  today: today,
-                  dotStatesByDate: weekDotStatesByDate,
-                  onDateSelected: _selectDate,
-                ),
-                const _CalendarLegend(),
-                const Divider(height: 1),
-                Expanded(
-                  child: PageView.builder(
-                    controller: _pageController,
-                    onPageChanged: (page) {
-                      final date = _pageToDate(page);
-                      if (date != _selectedDate) {
-                        setState(() {
-                          _selectedDate = date;
-                          _weekStart = _startOfWeek(date);
-                        });
-                      }
-                    },
-                    itemBuilder: (context, index) {
-                      if (weekItemsAsync.hasError) {
-                        return Center(
-                          child: Text('加载失败: ${weekItemsAsync.error}'),
-                        );
-                      }
-                      final date = _pageToDate(index);
-                      final dateStr = _formatDate(date);
-                      final pageItems = filteredWeekItems
-                          .where((o) => o.date == dateStr)
-                          .toList();
-
-                      if (pageItems.isEmpty && weekItemsAsync.isLoading) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (pageItems.isEmpty) {
-                        return _EmptyDayState(
-                          hasCourses: filteredWeekItems.isNotEmpty,
-                        );
-                      }
-                      return _OccurrenceList(
-                        items: pageItems,
-                        children: children,
-                        courses: courses,
-                        now: now,
-                        onRecordSaved: () =>
-                            ref.read(homeDataVersionProvider.notifier).state++,
+          Column(
+            children: [
+              _MonthNav(
+                selectedDate: _monthViewMonth,
+                onPreviousMonth: () => _shiftMonth(-1),
+                onNextMonth: () => _shiftMonth(1),
+                onToggleMonthPicker: () {
+                  setState(() {
+                    _showMonthPicker = !_showMonthPicker;
+                    _pickerYear = _monthViewMonth.year;
+                  });
+                },
+              ),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: _handleMonthDragStart,
+                  onHorizontalDragUpdate: _handleMonthDragUpdate,
+                  onHorizontalDragEnd: _handleMonthDragEnd,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    transitionBuilder: (child, animation) {
+                      final incoming = child.key == monthPageKey;
+                      final direction = _monthTransitionDirection;
+                      final begin = direction == 0
+                          ? Offset.zero
+                          : Offset(
+                              incoming
+                                  ? direction.toDouble()
+                                  : -direction.toDouble(),
+                              0,
+                            );
+                      final curved = CurvedAnimation(
+                        parent: animation,
+                        curve: Curves.easeOutCubic,
+                      );
+                      return FadeTransition(
+                        opacity: curved,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: begin,
+                            end: Offset.zero,
+                          ).animate(curved),
+                          child: child,
+                        ),
                       );
                     },
-                  ),
-                ),
-              ],
-            )
-          else
-            // ─── 月视图 ───
-            Column(
-              children: [
-                _MonthWeekNav(
-                  selectedDate: _monthViewMonth,
-                  onPreviousWeek: () => _shiftMonth(-1),
-                  onNextWeek: () => _shiftMonth(1),
-                  onToggleMonthPicker: () {
-                    setState(() {
-                      _showMonthPicker = !_showMonthPicker;
-                      _pickerYear = _monthViewMonth.year;
-                    });
-                  },
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: _handleMonthDragStart,
-                    onHorizontalDragUpdate: _handleMonthDragUpdate,
-                    onHorizontalDragEnd: _handleMonthDragEnd,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      transitionBuilder: (child, animation) {
-                        final incoming = child.key == monthPageKey;
-                        final direction = _monthTransitionDirection;
-                        final begin = direction == 0
-                            ? Offset.zero
-                            : Offset(
-                                incoming
-                                    ? direction.toDouble()
-                                    : -direction.toDouble(),
-                                0,
-                              );
-                        final curved = CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutCubic,
-                        );
-                        return FadeTransition(
-                          opacity: curved,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: begin,
-                              end: Offset.zero,
-                            ).animate(curved),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: Column(
-                        key: monthPageKey,
-                        children: [
-                          _buildWeekdayHeader(context),
-                          _MonthCalendarGrid(
-                            month: _monthViewMonth,
-                            selectedDay: _monthSelectedDay,
-                            today: today,
-                            dotStatesByDate: monthDotStatesByDate,
-                            onDaySelected: (date) {
-                              setState(() => _monthSelectedDay = date);
-                            },
-                          ),
-                          const _CalendarLegend(),
-                          const Divider(height: 1),
-                          _DayInfoBar(
-                            selectedDate: _monthSelectedDay,
-                            courseCount: monthDayItems.length,
-                          ),
-                          Expanded(
-                            child: monthItemsAsync?.hasError == true
-                                ? Center(
-                                    child: Text(
-                                      '加载失败: ${monthItemsAsync!.error}',
-                                    ),
-                                  )
-                                : monthDayItems.isEmpty &&
-                                      monthItemsAsync?.isLoading != true
-                                ? _EmptyDayState(
-                                    hasCourses: filteredMonthItems.isNotEmpty,
-                                  )
-                                : monthItemsAsync?.isLoading == true
-                                ? const Center(
-                                    child: CircularProgressIndicator(),
-                                  )
-                                : _OccurrenceList(
-                                    items: monthDayItems,
-                                    children: children,
-                                    courses: courses,
-                                    now: now,
-                                    onRecordSaved: () => ref
-                                        .read(homeDataVersionProvider.notifier)
-                                        .state++,
-                                  ),
-                          ),
-                        ],
-                      ),
+                    child: Column(
+                      key: monthPageKey,
+                      children: [
+                        _buildWeekdayHeader(context),
+                        _MonthCalendarGrid(
+                          month: _monthViewMonth,
+                          selectedDay: _monthSelectedDay,
+                          today: today,
+                          dotStatesByDate: monthDotStatesByDate,
+                          onDaySelected: (date) {
+                            setState(() => _monthSelectedDay = date);
+                          },
+                        ),
+                        const _CalendarLegend(),
+                        const Divider(height: 1),
+                        _DayInfoBar(
+                          selectedDate: _monthSelectedDay,
+                          courseCount: monthDayItems.length,
+                        ),
+                        Expanded(
+                          child: monthItemsAsync.hasError
+                              ? Center(
+                                  child: Text('加载失败: ${monthItemsAsync.error}'),
+                                )
+                              : monthDayItems.isEmpty &&
+                                    !monthItemsAsync.isLoading
+                              ? _EmptyDayState(
+                                  hasCourses: filteredMonthItems.isNotEmpty,
+                                )
+                              : monthItemsAsync.isLoading
+                              ? const Center(child: CircularProgressIndicator())
+                              : _OccurrenceList(
+                                  items: monthDayItems,
+                                  children: children,
+                                  courses: courses,
+                                  now: now,
+                                  onRecordSaved: () => ref
+                                      .read(homeDataVersionProvider.notifier)
+                                      .state++,
+                                ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
+          ),
           // 月份选择器浮层
           if (_showMonthPicker) ...[
             GestureDetector(
@@ -524,9 +294,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               right: 16,
               child: _MonthPickerPopup(
                 pickerYear: _pickerYear,
-                selectedDate: _calendarView == _CalendarView.week
-                    ? _selectedDate
-                    : _monthViewMonth,
+                selectedDate: _monthViewMonth,
                 onYearChanged: (y) => setState(() => _pickerYear = y),
                 onMonthSelected: _selectMonth,
               ),
@@ -590,6 +358,173 @@ class _HomePageState extends ConsumerState<HomePage> {
     final courseId = int.tryParse(_courseFilter);
     if (courseId == null) return items;
     return items.where((o) => o.kidCourseId == courseId).toList();
+  }
+}
+
+// ─── 首页右上角云盘同步按钮 ───
+
+class _CloudSyncActionButton extends ConsumerWidget {
+  const _CloudSyncActionButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final config = ref.watch(webDavConfigProvider);
+    final backupState = ref.watch(cloudBackupNotifierProvider);
+    final hasPendingChanges = ref.watch(cloudSyncPendingChangesProvider);
+    final theme = Theme.of(context);
+
+    if (backupState.isBusy) {
+      return IconButton(
+        tooltip: '正在同步到云盘...',
+        onPressed: null,
+        icon: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      );
+    }
+
+    if (!config.isConfigured) {
+      return IconButton(
+        tooltip: '配置云盘同步',
+        icon: Icon(
+          Icons.cloud_outlined,
+          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+        ),
+        onPressed: () => context.push('/cloud-backup/config'),
+      );
+    }
+
+    final tooltip = hasPendingChanges ? '有数据变化，点击同步到云盘' : '已同步到云盘，点击重新同步';
+
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: () => _handleQuickSync(context, ref),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(
+            hasPendingChanges ? Icons.cloud_upload : Icons.cloud_done_outlined,
+            color: hasPendingChanges
+                ? const Color(0xFFEA580C)
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+          if (hasPendingChanges)
+            Positioned(
+              right: -3,
+              top: -2,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: theme.colorScheme.surface,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleQuickSync(BuildContext context, WidgetRef ref) async {
+    final outcome = await ref
+        .read(cloudBackupNotifierProvider.notifier)
+        .quickSyncToCloud();
+    if (!context.mounted) return;
+
+    switch (outcome) {
+      case QuickCloudSyncSynced():
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已同步到云盘')));
+      case QuickCloudSyncUpToDate():
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('本地与云端已一致，无需同步')));
+      case QuickCloudSyncInProgress():
+        break;
+      case QuickCloudSyncNotConfigured():
+        await context.push('/cloud-backup/config');
+      case QuickCloudSyncDeviceLocked(:final existingLock):
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('云端已绑定其他设备'),
+            content: Text(
+              '当前云盘已绑定设备「${existingLock.deviceName}」。\n\n'
+              '请前往云端备份页处理设备绑定后再同步。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  context.push('/cloud-backup');
+                },
+                child: const Text('去处理'),
+              ),
+            ],
+          ),
+        );
+      case QuickCloudSyncRemoteNewer(
+        :final filesToDownload,
+        :final dbRemoteNewer,
+      ):
+        final detailParts = <String>[
+          if (dbRemoteNewer) '云端数据库有更新',
+          if (filesToDownload > 0) '云端有 $filesToDownload 个新文件',
+        ];
+        final detail = detailParts.isNotEmpty
+            ? '（${detailParts.join('，')}）'
+            : '';
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('云端有较新数据'),
+            content: Text(
+              '检测到云盘存在比本机更新的内容$detail。\n\n'
+              '为避免覆盖云端数据，请前往云端备份页选择恢复或手动覆盖备份。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  context.push('/cloud-backup');
+                },
+                child: const Text('前往云端备份'),
+              ),
+            ],
+          ),
+        );
+      case QuickCloudSyncError(:final message):
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: Theme.of(context).colorScheme.error,
+            action: SnackBarAction(
+              label: '查看',
+              textColor: Theme.of(context).colorScheme.onError,
+              onPressed: () => context.push('/cloud-backup'),
+            ),
+          ),
+        );
+    }
   }
 }
 
@@ -988,18 +923,18 @@ Future<T?> _showUnifiedBottomSheet<T>({
   );
 }
 
-// ─── 月份/周导航 ───
+// ─── 月份导航 ───
 
-class _MonthWeekNav extends StatelessWidget {
+class _MonthNav extends StatelessWidget {
   final DateTime selectedDate;
-  final VoidCallback onPreviousWeek;
-  final VoidCallback onNextWeek;
+  final VoidCallback onPreviousMonth;
+  final VoidCallback onNextMonth;
   final VoidCallback onToggleMonthPicker;
 
-  const _MonthWeekNav({
+  const _MonthNav({
     required this.selectedDate,
-    required this.onPreviousWeek,
-    required this.onNextWeek,
+    required this.onPreviousMonth,
+    required this.onNextMonth,
     required this.onToggleMonthPicker,
   });
 
@@ -1016,7 +951,7 @@ class _MonthWeekNav extends StatelessWidget {
             height: 28,
             child: IconButton(
               icon: const Icon(Icons.chevron_left, size: 18),
-              onPressed: onPreviousWeek,
+              onPressed: onPreviousMonth,
               padding: EdgeInsets.zero,
             ),
           ),
@@ -1048,7 +983,7 @@ class _MonthWeekNav extends StatelessWidget {
             height: 28,
             child: IconButton(
               icon: const Icon(Icons.chevron_right, size: 18),
-              onPressed: onNextWeek,
+              onPressed: onNextMonth,
               padding: EdgeInsets.zero,
             ),
           ),
@@ -1334,145 +1269,6 @@ class _CourseFilterSheet extends StatelessWidget {
       ),
     );
   }
-}
-
-// ─── 周视图 ───
-
-class _WeekStrip extends StatelessWidget {
-  final DateTime weekStart;
-  final DateTime selectedDate;
-  final DateTime today;
-  final Map<String, List<CalendarDotColor>> dotStatesByDate;
-  final ValueChanged<DateTime> onDateSelected;
-
-  static const _weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-
-  const _WeekStrip({
-    required this.weekStart,
-    required this.selectedDate,
-    required this.today,
-    required this.dotStatesByDate,
-    required this.onDateSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      color: theme.colorScheme.surface,
-      child: Row(
-        children: List.generate(7, (i) {
-          final date = weekStart.add(Duration(days: i));
-          final dateStr =
-              '${date.year.toString().padLeft(4, '0')}-'
-              '${date.month.toString().padLeft(2, '0')}-'
-              '${date.day.toString().padLeft(2, '0')}';
-          final isSelected = date == selectedDate;
-          final isToday = date == today;
-          final dotStates = dotStatesByDate[dateStr];
-
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onDateSelected(date),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(
-                  children: [
-                    Text(
-                      _weekdays[i],
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${date.day}',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: isSelected || isToday
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: isSelected || isToday
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    if (dotStates != null && dotStates.isNotEmpty)
-                      isSelected
-                          ? _buildSelectedIndicator(theme, dotStates)
-                          : _buildDots(theme, dotStates),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-
-  Widget _buildDots(ThemeData theme, List<CalendarDotColor> states) {
-    final display = states.length > 4 ? states.sublist(0, 4) : states;
-    final extra = states.length > 4 ? states.length - 4 : 0;
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 2,
-      runSpacing: 1,
-      children: [
-        ...display.map(
-          (s) => Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: _dotColor(s),
-              shape: BoxShape.circle,
-            ),
-          ),
-        ),
-        if (extra > 0)
-          Text(
-            '+$extra',
-            style: TextStyle(
-              fontSize: 8,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildSelectedIndicator(
-    ThemeData theme,
-    List<CalendarDotColor> states,
-  ) {
-    final mostUrgent = _mostUrgent(states);
-    return Container(
-      width: 16,
-      height: 2,
-      decoration: BoxDecoration(
-        color: _dotColor(mostUrgent),
-        borderRadius: BorderRadius.circular(1),
-      ),
-    );
-  }
-
-  static CalendarDotColor _mostUrgent(List<CalendarDotColor> states) {
-    if (states.contains(CalendarDotColor.pastPending)) {
-      return CalendarDotColor.pastPending;
-    }
-    if (states.contains(CalendarDotColor.upcoming)) {
-      return CalendarDotColor.upcoming;
-    }
-    return CalendarDotColor.recorded;
-  }
-
-  static Color _dotColor(CalendarDotColor state) => switch (state) {
-    CalendarDotColor.pastPending => Colors.red.shade400,
-    CalendarDotColor.upcoming => Colors.orange.shade400,
-    CalendarDotColor.recorded => Colors.green.shade500,
-  };
 }
 
 // ─── 空状态 ───

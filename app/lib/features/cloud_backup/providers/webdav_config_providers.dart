@@ -14,6 +14,7 @@ const _kDeviceId = 'webdav_device_id';
 const _kDeviceName = 'webdav_device_name';
 const _kLastSeenVersion = 'webdav_last_seen_version';
 const _kLastSyncTime = 'webdav_last_sync_time';
+const _kLastSyncedFingerprint = 'webdav_last_synced_fingerprint';
 
 const _secureStorage = FlutterSecureStorage(
   aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -27,6 +28,7 @@ class WebDavConfig {
   final String? deviceName;
   final int lastSeenVersion;
   final DateTime? lastSyncTime;
+  final String? lastSyncedFingerprint;
 
   const WebDavConfig({
     this.serverUrl,
@@ -36,6 +38,7 @@ class WebDavConfig {
     this.deviceName,
     this.lastSeenVersion = 0,
     this.lastSyncTime,
+    this.lastSyncedFingerprint,
   });
 
   bool get isConfigured =>
@@ -53,6 +56,8 @@ class WebDavConfig {
     int? lastSeenVersion,
     DateTime? lastSyncTime,
     bool clearLastSyncTime = false,
+    String? lastSyncedFingerprint,
+    bool clearLastSyncedFingerprint = false,
   }) => WebDavConfig(
     serverUrl: serverUrl ?? this.serverUrl,
     username: username ?? this.username,
@@ -63,6 +68,9 @@ class WebDavConfig {
     lastSyncTime: clearLastSyncTime
         ? null
         : (lastSyncTime ?? this.lastSyncTime),
+    lastSyncedFingerprint: clearLastSyncedFingerprint
+        ? null
+        : (lastSyncedFingerprint ?? this.lastSyncedFingerprint),
   );
 }
 
@@ -84,6 +92,9 @@ class WebDavConfigNotifier extends StateNotifier<WebDavConfig> {
     final deviceName = await _secureStorage.read(key: _kDeviceName);
     final versionStr = await _secureStorage.read(key: _kLastSeenVersion);
     final syncTimeStr = await _secureStorage.read(key: _kLastSyncTime);
+    final syncedFingerprint = await _secureStorage.read(
+      key: _kLastSyncedFingerprint,
+    );
 
     state = WebDavConfig(
       serverUrl: serverUrl,
@@ -93,6 +104,7 @@ class WebDavConfigNotifier extends StateNotifier<WebDavConfig> {
       deviceName: deviceName,
       lastSeenVersion: int.tryParse(versionStr ?? '') ?? 0,
       lastSyncTime: syncTimeStr != null ? DateTime.tryParse(syncTimeStr) : null,
+      lastSyncedFingerprint: syncedFingerprint,
     );
     _loadCompleter.complete();
   }
@@ -120,12 +132,21 @@ class WebDavConfigNotifier extends StateNotifier<WebDavConfig> {
       await _secureStorage.write(key: _kDeviceName, value: deviceName);
     }
 
+    final serverChanged =
+        state.serverUrl != null && state.serverUrl != serverUrl;
+    if (serverChanged) {
+      await _secureStorage.delete(key: _kLastSyncTime);
+      await _secureStorage.delete(key: _kLastSyncedFingerprint);
+    }
+
     state = state.copyWith(
       serverUrl: serverUrl,
       username: username,
       password: password,
       deviceId: deviceId,
       deviceName: deviceName,
+      clearLastSyncTime: serverChanged,
+      clearLastSyncedFingerprint: serverChanged,
     );
   }
 
@@ -150,6 +171,19 @@ class WebDavConfigNotifier extends StateNotifier<WebDavConfig> {
     state = state.copyWith(clearLastSyncTime: true);
   }
 
+  Future<void> saveLastSyncedFingerprint(String fingerprint) async {
+    await _secureStorage.write(
+      key: _kLastSyncedFingerprint,
+      value: fingerprint,
+    );
+    state = state.copyWith(lastSyncedFingerprint: fingerprint);
+  }
+
+  Future<void> clearLastSyncedFingerprint() async {
+    await _secureStorage.delete(key: _kLastSyncedFingerprint);
+    state = state.copyWith(clearLastSyncedFingerprint: true);
+  }
+
   Future<void> updateDeviceName(String name) async {
     await _secureStorage.write(key: _kDeviceName, value: name);
     state = state.copyWith(deviceName: name);
@@ -159,6 +193,8 @@ class WebDavConfigNotifier extends StateNotifier<WebDavConfig> {
     await _secureStorage.delete(key: _kServerUrl);
     await _secureStorage.delete(key: _kUsername);
     await _secureStorage.delete(key: _kPassword);
+    await _secureStorage.delete(key: _kLastSyncTime);
+    await _secureStorage.delete(key: _kLastSyncedFingerprint);
     // 保留设备 ID 和名称（设备不变）
     state = WebDavConfig(
       deviceId: state.deviceId,

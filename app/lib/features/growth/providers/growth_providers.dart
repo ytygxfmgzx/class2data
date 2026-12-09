@@ -36,6 +36,75 @@ final statisticsFilterProvider = StateProvider<StatisticsFilter>(
   (_) => const StatisticsFilter(),
 );
 
+// === Statistics Sort Order ===
+
+enum StatisticsSortOrder {
+  timeRatioDesc('时间占比', '按时间占比倒序'),
+  spentRatioDesc('花费占比', '按花费占比倒序'),
+  remainingCreditsDesc('剩余课时', '按剩余课时倒序'),
+  defaultOrder('默认顺序', '按默认顺序');
+
+  final String shortLabel;
+  final String menuLabel;
+
+  const StatisticsSortOrder(this.shortLabel, this.menuLabel);
+}
+
+final statisticsSortOrderProvider = StateProvider<StatisticsSortOrder>(
+  (_) => StatisticsSortOrder.timeRatioDesc,
+);
+
+/// 根据指定排序规则对课程列表进行排序（不修改原列表，相同值按原顺序稳定保序）。
+List<KidCourse> sortCoursesByStatistics({
+  required List<KidCourse> courses,
+  required Map<int, CourseStatistics> statsMap,
+  required StatisticsSortOrder sortOrder,
+}) {
+  if (sortOrder == StatisticsSortOrder.defaultOrder || courses.length <= 1) {
+    return List<KidCourse>.of(courses);
+  }
+
+  final originalIndex = <int, int>{
+    for (int i = 0; i < courses.length; i++) courses[i].id: i,
+  };
+
+  final sorted = List<KidCourse>.of(courses);
+  sorted.sort((a, b) {
+    final statsA = statsMap[a.id];
+    final statsB = statsMap[b.id];
+    final durationA = statsA?.totalDurationMinutes ?? 0;
+    final durationB = statsB?.totalDurationMinutes ?? 0;
+    final spentA = statsA?.totalSpentCents ?? 0;
+    final spentB = statsB?.totalSpentCents ?? 0;
+    final remainingA = statsA?.remainingCredits ?? 0;
+    final remainingB = statsB?.remainingCredits ?? 0;
+
+    final primary = switch (sortOrder) {
+      StatisticsSortOrder.timeRatioDesc => durationB.compareTo(durationA),
+      StatisticsSortOrder.spentRatioDesc => spentB.compareTo(spentA),
+      StatisticsSortOrder.remainingCreditsDesc => remainingB.compareTo(
+        remainingA,
+      ),
+      StatisticsSortOrder.defaultOrder => 0,
+    };
+    if (primary != 0) return primary;
+
+    final secondary = switch (sortOrder) {
+      StatisticsSortOrder.timeRatioDesc => spentB.compareTo(spentA),
+      StatisticsSortOrder.spentRatioDesc => durationB.compareTo(durationA),
+      StatisticsSortOrder.remainingCreditsDesc => durationB.compareTo(
+        durationA,
+      ),
+      StatisticsSortOrder.defaultOrder => 0,
+    };
+    if (secondary != 0) return secondary;
+
+    return (originalIndex[a.id] ?? 0).compareTo(originalIndex[b.id] ?? 0);
+  });
+
+  return sorted;
+}
+
 /// 某孩子的课程统计数据
 final childCourseStatisticsProvider =
     FutureProvider.family<Map<int, CourseStatistics>, int>((

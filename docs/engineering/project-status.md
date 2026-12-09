@@ -10,6 +10,14 @@
 
 ## 最近完成
 
+- Debug / Release 双包共存配置：
+  - Android：`debug` 构建配置新增 `applicationIdSuffix = ".debug"`，桌面应用名通过 `manifestPlaceholders["appName"]` 区分（Debug 为“课小记 Debug”，Release/Profile 为“课小记”），未添加 `versionNameSuffix` 以避免影响 `UpdateService` 版本号解析。
+  - iOS：Debug 构建配置 `PRODUCT_BUNDLE_IDENTIFIER` 改为 `com.class2data.class2data.debug`（`RunnerTests` Debug 同步为 `com.class2data.class2data.debug.RunnerTests`），通过 `APP_DISPLAY_NAME` 区分桌面应用名（Debug 为“课小记 Debug”，Release/Profile 为“课小记”）。
+- 首页与成长统计体验优化：
+  - 首页移除周视图与右上角周/月视图切换按钮，固定保留月视图。
+  - 首页右上角新增“同步云盘”按钮（未配置时灰态点击去配置；已配置且本地有未同步变化时高亮上传图标 + 橙红圆点角标；点击一键上传同步，遇到设备锁或云端较新时安全提示并引导至云端备份页）。
+  - 云盘同步新增本地快照指纹（数据库 SHA256 + 附件/头像文件清单）与 Drift `tableUpdates()` 实时变更监听。
+  - 成长统计页右上角新增排序菜单，默认按“时间占比”倒序，支持切换“花费占比 / 剩余课时 / 默认顺序”，并保持各课程色块与卡片展开状态稳定。
 - 成长记录增强：
   - “录入成就”升级为“记录成长”，支持记录类型标签多选，第一个类型作为主类型。
   - 成长记录可勾选“产生费用”，自动创建或更新关联 `Payment`；费用统计仍统一只看费用记录。
@@ -68,6 +76,12 @@
 
 ## 最近验证
 
+- `plutil -lint app/ios/Runner/Info.plist` 与 `plutil -lint app/ios/Runner.xcodeproj/project.pbxproj` 均通过（本机仅安装 CommandLineTools，未执行 Xcode 真机打包）。
+- Gradle `:app:processDebugMainManifest` / `:app:processReleaseMainManifest` / `:app:processProfileMainManifest` 均通过，合并后 Debug 包名与各 Provider `authorities` 均自动带 `.debug` 后缀且 `android:label` 为“课小记 Debug”，Release/Profile 保持不变。
+- `flutter test` 全部 13 项测试通过。
+- `dart format`（修改及新增的 8 个文件）通过。
+- `flutter analyze` 通过（Flutter 3.50.2；本次新增/改动代码无 error/warning/新 lint，仅存新版 SDK 对 `flutter/material.dart` 的全仓弃用 info）。
+- `flutter test` 全部 13 项测试通过（含云盘本地指纹与成长统计排序单测）。
 - `dart run build_runner build --delete-conflicting-outputs` 通过（使用 Flutter SDK 内置 `dart.exe`）。
 - `dart format .` 通过。
 - `flutter analyze` 通过。
@@ -82,4 +96,4 @@
 
 ## 最后更新
 
-2026-05-17（成长记录增强：类型多选与费用联动）
+2026-12-09（Debug / Release 双包共存与桌面名称区分）

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -82,9 +83,50 @@ class CloudBackupService {
     }
   }
 
+  /// 基于数据库 SHA256 与本地文件大小清单生成稳定的本地数据快照指纹。
+  static String buildLocalFingerprint({
+    required String databaseSha256,
+    required Map<String, int> fileSizes,
+  }) {
+    final sortedKeys = fileSizes.keys.toList()..sort();
+    final buffer = StringBuffer(databaseSha256);
+    for (final key in sortedKeys) {
+      buffer
+        ..write('|')
+        ..write(key)
+        ..write(':')
+        ..write(fileSizes[key]);
+    }
+    return sha256.convert(utf8.encode(buffer.toString())).toString();
+  }
+
+  /// 计算当前本地数据（数据库 + 附件/头像文件）的快照指纹。
+  Future<String> computeLocalFingerprint() async {
+    await _database.checkpoint();
+    final dbPath = await AppDatabase.getDatabasePath();
+    final dbFile = File(dbPath);
+    final dbHash = await dbFile.exists()
+        ? sha256.convert(await dbFile.readAsBytes()).toString()
+        : 'no-db';
+
+    final localFiles = await _scanLocalFiles();
+    return buildLocalFingerprint(
+      databaseSha256: dbHash,
+      fileSizes: {
+        for (final entry in localFiles.entries) entry.key: entry.value.fileSize,
+      },
+    );
+  }
+
   /// 计算本地与云端的文件差异（轻量扫描，按路径对比）。
   Future<
-    ({int toDownload, int toUpload, bool dbRemoteNewer, bool dbLocalNewer})
+    ({
+      int toDownload,
+      int toUpload,
+      bool dbRemoteNewer,
+      bool dbLocalNewer,
+      String localFingerprint,
+    })
   >
   computeSyncDiff(
     CloudManifest remoteManifest, {
@@ -115,6 +157,12 @@ class CloudBackupService {
     final dbPath = await AppDatabase.getDatabasePath();
     final dbBytes = await File(dbPath).readAsBytes();
     final localDbHash = sha256.convert(dbBytes).toString();
+    final localFingerprint = buildLocalFingerprint(
+      databaseSha256: localDbHash,
+      fileSizes: {
+        for (final entry in localFiles.entries) entry.key: entry.value.fileSize,
+      },
+    );
 
     if (localDbHash != remoteManifest.databaseSha256) {
       if (localLastSyncTime == null ||
@@ -130,6 +178,7 @@ class CloudBackupService {
       toUpload: toUpload,
       dbRemoteNewer: dbRemoteNewer,
       dbLocalNewer: dbLocalNewer,
+      localFingerprint: localFingerprint,
     );
   }
 
@@ -277,7 +326,14 @@ class CloudBackupService {
       await client.uploadJson('/$_kexiaojiDir/device-lock.json', lock.toJson());
     }
 
-    return CloudBackupSuccess(manifest);
+    final localFingerprint = buildLocalFingerprint(
+      databaseSha256: dbHash,
+      fileSizes: {
+        for (final entry in localFiles.entries) entry.key: entry.value.fileSize,
+      },
+    );
+
+    return CloudBackupSuccess(manifest, localFingerprint: localFingerprint);
   }
 
   /// 从云端恢复（增量）。
@@ -408,7 +464,15 @@ class CloudBackupService {
         File(tempDbPath),
       );
 
-      return CloudBackupSuccess(manifest);
+      final localFingerprint = buildLocalFingerprint(
+        databaseSha256: manifest.databaseSha256,
+        fileSizes: {
+          for (final entry in manifest.files.entries)
+            entry.key: entry.value.size,
+        },
+      );
+
+      return CloudBackupSuccess(manifest, localFingerprint: localFingerprint);
     } finally {
       if (await tempDir.exists()) {
         try {
@@ -522,7 +586,8 @@ sealed class CloudBackupResult {
 
 class CloudBackupSuccess extends CloudBackupResult {
   final CloudManifest manifest;
-  const CloudBackupSuccess(this.manifest);
+  final String localFingerprint;
+  const CloudBackupSuccess(this.manifest, {required this.localFingerprint});
 }
 
 class CloudBackupDeviceLocked extends CloudBackupResult {
