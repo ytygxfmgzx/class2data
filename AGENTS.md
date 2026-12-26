@@ -81,6 +81,15 @@
 
 如果某项命令因项目尚未初始化、环境缺失或平台限制无法运行，必须在交付时明确说明。
 
+## Android 发布打包规范
+
+本仓库的 Android 正式打包统一由 `./scripts/build_android.sh` 与 `app/android/app/build.gradle.kts` 协同完成，**禁止直接裸跑 `flutter build apk --release` / `flutter build appbundle --release`**（否则当天计数不会递增）：
+
+- **版本号（`versionName`）**：由用户指定（纯点分数字如 `0.5.7`）。若用户要求升级版本，执行 `./scripts/build_android.sh --version <版本号>`，脚本会同步更新 `app/pubspec.yaml`；若用户已改好 `app/pubspec.yaml` 或未要求升版，直接省略 `--version`。
+- **构建号（`versionCode`）**：自动生成 9 位整数 `YYMMDD`（6位）+ 当天次数 `01~99`（2位，记录在 `.gitignore` 的 `app/android/.build-counter`，仅构建成功后递增）+ CPU 架构码（1位：`1`=32位 `armeabi-v7a`、`2`=64位 `arm64-v8a`、`4`=模拟器 `x86_64`、`0`=通用胖包/AAB）。
+- **产物形态**：默认 `--split`（分架构 APK），通用胖包用 `--apk`，AAB 用 `--aab`；额外 Flutter 编译参数（如 `--dart-define=...`）放在 `--` 之后透传。
+- 详细说明与排障见：[docs/engineering/android-release-build.md](docs/engineering/android-release-build.md)。
+
 ## 文档维护
 
 - 新增架构或流程约束时，更新 `docs/engineering/`。

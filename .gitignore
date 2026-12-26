@@ -83,6 +83,8 @@ android/**/GeneratedPluginRegistrant.java
 android/key.properties
 android/app/*.jks
 android/app/*.keystore
+app/android/.build-counter
+android/.build-counter
 
 # Flutter iOS and macOS
 ios/Flutter/Generated.xcconfig

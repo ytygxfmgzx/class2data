@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:class2data/features/growth/providers/photo_wall_providers.dart';
+import 'package:class2data/shared/widgets/photo_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -31,19 +32,52 @@ class PhotoWallPage extends ConsumerWidget {
             ),
             itemCount: photos.length,
             itemBuilder: (context, index) {
-              return _PhotoTile(photo: photos[index]);
+              return _PhotoTile(
+                photo: photos[index],
+                onTap: () => _openViewer(context, photos, index),
+              );
             },
           );
         },
       ),
     );
   }
+
+  void _openViewer(
+    BuildContext context,
+    List<PhotoEntry> photos,
+    int tappedIndex,
+  ) {
+    final validPaths = <String>[];
+    final validLabels = <String>[];
+    var mappedIndex = 0;
+
+    for (var i = 0; i < photos.length; i++) {
+      final path = photos[i].absolutePath;
+      if (path == null || !File(path).existsSync()) continue;
+      if (i == tappedIndex) {
+        mappedIndex = validPaths.length;
+      }
+      validPaths.add(path);
+      validLabels.add(photos[i].ownerLabel);
+    }
+
+    if (validPaths.isEmpty) return;
+
+    PhotoViewerDialog.show(
+      context,
+      imagePaths: validPaths,
+      labels: validLabels,
+      initialIndex: mappedIndex,
+    );
+  }
 }
 
 class _PhotoTile extends StatelessWidget {
   final PhotoEntry photo;
+  final VoidCallback onTap;
 
-  const _PhotoTile({required this.photo});
+  const _PhotoTile({required this.photo, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +91,7 @@ class _PhotoTile extends StatelessWidget {
     }
 
     return GestureDetector(
-      onTap: () => _showFullImage(context),
+      onTap: onTap,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(4),
         child: Image.file(
@@ -69,32 +103,6 @@ class _PhotoTile extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  void _showFullImage(BuildContext context) {
-    final path = photo.absolutePath;
-    if (path == null || !File(path).existsSync()) return;
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => _FullImagePage(path: path, label: photo.ownerLabel),
-      ),
-    );
-  }
-}
-
-class _FullImagePage extends StatelessWidget {
-  final String path;
-  final String label;
-
-  const _FullImagePage({required this.path, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(label)),
-      body: Center(child: InteractiveViewer(child: Image.file(File(path)))),
     );
   }
 }

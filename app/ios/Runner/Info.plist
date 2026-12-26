@@ -70,5 +70,7 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存照片副本到系统相册时需要此权限</string>
 </dict>
 </plist>

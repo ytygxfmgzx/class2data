@@ -7,9 +7,18 @@
 - 生命周期阶段：M8 备份、恢复和导出已完成，准备进入 M9。
 - 工程里程碑：M8 已完成。
 - 当前切片：M9 通知、体验打磨和发布准备。
+- 产品形态：产品已迁移为微信小程序「课小迹」，小程序码与入口见仓库 README.md；本仓库继续保留 App 的产品与工程文档。
 
 ## 最近完成
 
+- Android 发布打包自动构建号（9 位规则）：
+  - `app/android/app/build.gradle.kts` 新增 `androidComponents.onVariants(selector().withBuildType("release"))` 覆写逻辑，按 `YYMMDD`（6位）+ 当天次数 `01~99`（2位）+ CPU 架构码（1位：`1`=32位 `armeabi-v7a`、`2`=64位 `arm64-v8a`、`4`=模拟器 `x86_64`、`0`=通用胖包/AAB）生成 9 位 `versionCode`，覆盖 Flutter 默认 `--split-per-abi` 的 `abi * 1000 + base` 算法；Debug 构建不受影响。
+  - 新增本地打包脚本 `scripts/build_android.sh`，统一支持分架构 APK（默认 `--split`）、通用胖包（`--apk`）、AAB（`--aab`），支持 `--version <X.Y.Z>` 自动同步更新 `app/pubspec.yaml`，并在构建成功后递增本地计数文件 `app/android/.build-counter`（已加入 `.gitignore`），最后自动调用 `aapt2` / 合并 Manifest 回显真实 `versionName` 与 `versionCode`。
+  - 新增规范文档 `docs/engineering/android-release-build.md`，并同步更新 `AGENTS.md` 与 `docs/engineering/README.md`，约束后续 Agent 统一通过 `./scripts/build_android.sh` 执行 Android 正式打包。
+- 照片查看器全屏缩放与保存到系统相册：
+  - 重构 `PhotoViewerDialog`：改用全屏 `showGeneralDialog` + 悬浮 `Stack` 顶栏/底栏，移除包裹 `InteractiveViewer` 的 `Center` 并将视口铺满整屏，支持 1x~5x 全屏无裁切缩放、双击缩放/还原、放大状态下锁定 `PageView` 翻页及单击切换工具栏显隐。
+  - 统一 `PhotoWallPage` 复用 `PhotoViewerDialog`，删除原有的独立 `_FullImagePage`。
+  - 新增 `PhotoGallerySaver`（`com.class2data.class2data/photo_gallery`）：Android 通过 `MediaStore.Images`（API 29+ 免存储权限，API 28- 走运行时权限 + `MediaScannerConnection`）复制照片副本至 `Pictures/课小记`；iOS 通过 `PHPhotoLibrary` 仅添加权限（`NSPhotoLibraryAddUsageDescription`）写入系统“照片”；原图仍完整保留在 App 私有目录。
 - Debug / Release 双包共存配置：
   - Android：`debug` 构建配置新增 `applicationIdSuffix = ".debug"`，桌面应用名通过 `manifestPlaceholders["appName"]` 区分（Debug 为“课小记 Debug”，Release/Profile 为“课小记”），未添加 `versionNameSuffix` 以避免影响 `UpdateService` 版本号解析。
   - iOS：Debug 构建配置 `PRODUCT_BUNDLE_IDENTIFIER` 改为 `com.class2data.class2data.debug`（`RunnerTests` Debug 同步为 `com.class2data.class2data.debug.RunnerTests`），通过 `APP_DISPLAY_NAME` 区分桌面应用名（Debug 为“课小记 Debug”，Release/Profile 为“课小记”）。
@@ -73,9 +82,18 @@
 - M8 恢复：先校验 manifest 和文件完整性，覆盖式恢复前有确认弹窗，失败时回滚到 .bak 文件。
 - M8 导出：JSON 全量导出为单文件，CSV 每张表一个文件打包为 zip。导出代码已实现但原型未展示入口。
 - 反馈代理：通过 Cloudflare Worker 转发飞书 webhook，隐藏真实 webhook 地址。自定义域名 `feishufeedback.riddles.top` 已作为默认值写入代码，FEEDBACK_TOKEN 通过 `--dart-define` 编译时注入。Worker 源码在 `infra/cloudflare-workers/feedback-proxy.js`。
+- Android 正式打包：统一通过 `./scripts/build_android.sh` 执行，`versionName` 由用户指定（可传 `--version` 同步更新 `app/pubspec.yaml`），`versionCode` 自动按 `YYMMDD + NN(01~99) + ABI(1/2/4/0)` 9 位整数生成，本地计数存放在 `.gitignore` 的 `app/android/.build-counter`。
 
 ## 最近验证
 
+- Android 自动构建号全模式实测通过：
+  - `./scripts/build_android.sh`（默认 `--split`）端到端编译并通过 `aapt2` 实测：`app-armeabi-v7a-release.apk` (`261211011`)、`app-arm64-v8a-release.apk` (`261211012`)、`app-x86_64-release.apk` (`261211014`)，`versionName=0.5.6`。
+  - Gradle Manifest 校验通过：通用胖包/AAB (`261211020`)、单架构 `android-arm64` (`261211032`)、Debug 保持不变 (`1`)。
+  - 脚本二次 `--dry-run` 验证自动递增为当天第 `02` 次，且 `app/android/.build-counter` 已被 `.gitignore` 忽略。
+- `dart format`（修改及新增的 4 个 Dart 文件）通过。
+- `flutter analyze`（修改及新增的 4 个 Dart 文件）无 error/warning/新 lint，仅存新版 Flutter 3.50.2 SDK 对 `package:flutter/material.dart` 的全仓弃用 info。
+- `flutter test` 全部 19 项测试通过（含全屏缩放尺寸、双击缩放还原与相册复制保存单测/Widget 测试）。
+- Android Gradle `:app:compileDebugKotlin` 编译通过；`plutil -lint app/ios/Runner/Info.plist` 与 `xcrun swiftc -parse app/ios/Runner/AppDelegate.swift` 均通过（本机无完整 Xcode，未执行 iOS 真机编译）。
 - `plutil -lint app/ios/Runner/Info.plist` 与 `plutil -lint app/ios/Runner.xcodeproj/project.pbxproj` 均通过（本机仅安装 CommandLineTools，未执行 Xcode 真机打包）。
 - Gradle `:app:processDebugMainManifest` / `:app:processReleaseMainManifest` / `:app:processProfileMainManifest` 均通过，合并后 Debug 包名与各 Provider `authorities` 均自动带 `.debug` 后缀且 `android:label` 为“课小记 Debug”，Release/Profile 保持不变。
 - `flutter test` 全部 13 项测试通过。
@@ -96,4 +114,4 @@
 
 ## 最后更新
 
-2026-12-09（Debug / Release 双包共存与桌面名称区分）
+2026-12-27（README 新增微信小程序「课小迹」入口与小程序码，记录产品形态迁移）

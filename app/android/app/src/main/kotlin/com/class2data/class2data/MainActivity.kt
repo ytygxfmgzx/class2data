@@ -1,14 +1,19 @@
 package com.class2data.class2data
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
@@ -16,6 +21,10 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.class2data.class2data/backup_storage"
+    private val PHOTO_GALLERY_CHANNEL = "com.class2data.class2data/photo_gallery"
+    private val REQUEST_CODE_WRITE_GALLERY = 1001
+
+    private var pendingGallerySave: Triple<String, String, MethodChannel.Result>? = null
 
     override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -43,6 +52,175 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PHOTO_GALLERY_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveImageToGallery" -> {
+                        val sourcePath = call.argument<String>("sourceFilePath")
+                        val fileName = call.argument<String>("fileName")
+                        if (sourcePath.isNullOrBlank() || fileName.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "缺少图片路径或文件名", null)
+                            return@setMethodCallHandler
+                        }
+                        handleSaveImageToGallery(sourcePath, fileName, result)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_WRITE_GALLERY) {
+            val pending = pendingGallerySave
+            pendingGallerySave = null
+            if (pending != null) {
+                val (sourcePath, fileName, result) = pending
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    copyImageToGalleryAsync(sourcePath, fileName, result)
+                } else {
+                    result.error("PERMISSION_DENIED", "未获得相册写入权限，请在系统设置中开启", null)
+                }
+            }
+        }
+    }
+
+    private fun handleSaveImageToGallery(
+        sourcePath: String,
+        fileName: String,
+        result: MethodChannel.Result,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingGallerySave = Triple(sourcePath, fileName, result)
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    REQUEST_CODE_WRITE_GALLERY,
+                )
+                return
+            }
+        }
+        copyImageToGalleryAsync(sourcePath, fileName, result)
+    }
+
+    private fun copyImageToGalleryAsync(
+        sourcePath: String,
+        fileName: String,
+        result: MethodChannel.Result,
+    ) {
+        Thread {
+            try {
+                val sourceFile = File(sourcePath)
+                if (!sourceFile.exists() || !sourceFile.isFile) {
+                    runOnUiThread {
+                        result.error("FILE_NOT_FOUND", "照片文件不存在，无法保存", null)
+                    }
+                    return@Thread
+                }
+
+                val mimeType = getImageMimeType(fileName)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                        put(
+                            MediaStore.Images.Media.RELATIVE_PATH,
+                            "${Environment.DIRECTORY_PICTURES}/课小记",
+                        )
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        values,
+                    )
+                    if (uri == null) {
+                        runOnUiThread {
+                            result.error("SAVE_FAILED", "无法创建系统相册文件", null)
+                        }
+                        return@Thread
+                    }
+                    try {
+                        val outputStream = contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("无法打开相册输出流")
+                        outputStream.use { out ->
+                            sourceFile.inputStream().use { input ->
+                                input.copyTo(out)
+                            }
+                        }
+                        val completeValues = ContentValues().apply {
+                            put(MediaStore.Images.Media.IS_PENDING, 0)
+                        }
+                        contentResolver.update(uri, completeValues, null, null)
+                    } catch (e: Exception) {
+                        try {
+                            contentResolver.delete(uri, null, null)
+                        } catch (_: Exception) {}
+                        throw e
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val picturesDir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_PICTURES,
+                    )
+                    val albumDir = File(picturesDir, "课小记")
+                    if (!albumDir.exists()) albumDir.mkdirs()
+
+                    var target = File(albumDir, fileName)
+                    if (target.exists()) {
+                        val baseName = fileName.substringBeforeLast('.', fileName)
+                        val ext = fileName.substringAfterLast('.', "")
+                        var index = 1
+                        while (target.exists()) {
+                            val candidate = if (ext.isEmpty()) {
+                                "${baseName}_$index"
+                            } else {
+                                "${baseName}_$index.$ext"
+                            }
+                            target = File(albumDir, candidate)
+                            index++
+                        }
+                    }
+
+                    sourceFile.copyTo(target, overwrite = false)
+                    MediaScannerConnection.scanFile(
+                        applicationContext,
+                        arrayOf(target.absolutePath),
+                        arrayOf(mimeType),
+                        null,
+                    )
+                }
+
+                runOnUiThread { result.success(null) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.error("SAVE_FAILED", e.message ?: "保存到相册失败", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun getImageMimeType(fileName: String): String {
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "heic", "heif" -> "image/heic"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> getMimeType(fileName).takeIf { it.startsWith("image/") } ?: "image/jpeg"
+        }
     }
 
     private fun getBackupDirPath(result: MethodChannel.Result) {

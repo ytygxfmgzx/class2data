@@ -13,6 +13,7 @@
 - [implementation-roadmap.md](implementation-roadmap.md)：从空仓库到第一版可发布 App 的阶段计划。
 - [ai-agent-workflow.md](ai-agent-workflow.md)：AI agent 每次接任务时的工作流程和交接模板。
 - [quality-gates.md](quality-gates.md)：测试策略、验收标准、发布检查清单。
+- [android-release-build.md](android-release-build.md)：Android 正式打包规范、9 位自动构建号规则与脚本用法。
 
 ## Agent 阅读策略
 
@@ -26,6 +27,7 @@
 - 做具体开发任务：读 `ai-agent-workflow.md`、相关功能切片和质量门禁。
 - 做里程碑规划：读 `implementation-roadmap.md`。
 - 做收尾验收：读 `quality-gates.md`。
+- 做 Android 正式打包：读 `android-release-build.md` 并执行 `./scripts/build_android.sh`。
 
 ## 工程原则
 
